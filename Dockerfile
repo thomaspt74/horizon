@@ -1,4 +1,4 @@
-# Two-Year Forecast: Next.js production image (standalone output).
+# Horizon: Next.js production image (standalone output).
 FROM node:20-alpine AS deps
 WORKDIR /app
 COPY package*.json ./

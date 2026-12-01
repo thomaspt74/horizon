@@ -15,7 +15,7 @@ import { checkLoginDetail, cleanSetting, FailedLogins } from "@/lib/auth";
 const failed = new FailedLogins();
 
 const ask = () =>
-  new NextResponse("Sign in required.", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Two-Year Forecast", charset="UTF-8"' } });
+  new NextResponse("Sign in required.", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Horizon", charset="UTF-8"' } });
 
 export function middleware(req: NextRequest) {
   const user = cleanSetting(process.env.APP_USER);
@@ -36,7 +36,7 @@ export function middleware(req: NextRequest) {
   }
   if (check.result === "wrong") {
     failed.fail(address);
-    // Shows in `docker logs montecarlo`. Says which part was wrong, never the values.
+    // Shows in `docker logs horizon`. Says which part was wrong, never the values.
     console.warn(
       `[login] wrong sign-in from ${address}: user id ${check.userMatched ? "matched" : "did NOT match"}, ` +
         `password ${check.passwordLengthMatched ? "has the right length but differs" : "has a different length than the one in .env"}`,
