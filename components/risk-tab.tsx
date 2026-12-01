@@ -1,81 +1,159 @@
 import type { Forecast } from "@/lib/analyze";
+import { RISK_SEED, STEPS_PER_YEAR } from "@/lib/risk";
 import type { Snapshot } from "@/lib/snapshot";
 
-import { FanChart, Histogram } from "./charts";
-import { BRAND, DESTRUCTIVE, SUCCESS, WARNING, share, usd } from "./format";
+import { DistributionChart, FanChart } from "./charts";
+import { ACCENT, INK, INK2, share, usd } from "./format";
+import { Disclosure, Figure, PageIntro, SectionTitle, Unavailable } from "./ui";
 
-export function RiskTab({ snapshot, forecast, stale, onGoToForecast }: { snapshot: Snapshot; forecast: Forecast | null; stale: boolean; onGoToForecast: () => void }) {
-  const risk = forecast?.risk ?? null;
-  const range = forecast?.range ?? null;
+export function RiskTab({ snapshot, forecast, stale }: { snapshot: Snapshot; forecast: Forecast; stale: boolean }) {
+  const r = forecast.risk;
   const price = snapshot.currentPrice;
-  if (!forecast || !risk || !range || !forecast.quote || price == null) {
-    return (
-      <div className="card-solid rounded-xl p-8 text-center">
-        <p className="text-sm">The risk view is built around the 2-year target.</p>
-        <button type="button" className="btn btn-teal mt-3" onClick={onGoToForecast}>
-          Go to 2-year forecast and calculate
-        </button>
-      </div>
-    );
-  }
-  const target = forecast.quote.target;
+  const median = forecast.median;
+  const volPct = Math.round(forecast.vol * 100);
+
   return (
-    <div className="space-y-4" style={stale ? { opacity: 0.55 } : undefined}>
+    <div className="space-y-12">
+      <PageIntro title="Risk">
+        Historical-volatility risk model: 5,000 simulated month-by-month price paths using the stock&apos;s own price volatility, centred on the median two-year forecast. It shows how bumpy the path to that forecast could be.
+      </PageIntro>
+
       {stale ? (
-        <div className="text-xs" style={{ color: WARNING }}>
-          The forecast inputs changed since this was calculated. Recalculate on the 2-year forecast tab.
+        <div className="rounded-md border border-line bg-white px-4 py-3 text-[14px]">
+          Forecast assumptions have changed but the forecast has not been re-run; these figures still use the previous median.
         </div>
       ) : null}
-      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
-        <Tile label="Ends below today's price" value={share(risk.probBelowToday)} color={DESTRUCTIVE} />
-        <Tile label="Ends down 30% or more" value={share(risk.probDown30)} color={DESTRUCTIVE} />
-        <Tile label="Ends down 50% or more" value={share(risk.probDown50, 1)} color={DESTRUCTIVE} />
-        <Tile label="Down 30% at some point" value={share(risk.probEverDown30)} color={WARNING} />
-        <Tile label="Typical worst drop on the way" value={share(risk.medianMaxDrawdown)} hint={`1 path in 10: ${share(risk.severeMaxDrawdown)} or worse`} />
-      </div>
 
-      <section className="card-solid rounded-xl p-4">
-        <div className="lbl">Price range, month by month</div>
-        <div className="mt-2">
-          <FanChart fan={risk.fan} spot={price} target={target} />
-        </div>
-        <p className="muted mt-2 text-xs">
-          Line: the middle path, ending on the target of <span className="num" style={{ color: BRAND }}>{usd(target)}</span>. Darker band: half of all paths. Lighter band: eight in ten.
-        </p>
-      </section>
+      {!r || median == null || price == null ? (
+        <Unavailable title="Risk analysis unavailable" reason={forecast.outlook.ok ? "A current price and a median forecast are needed." : `The risk model is anchored to the median forecast, which could not be produced: ${forecast.outlook.reason}`} />
+      ) : (
+        <>
+          <section className="surface grid gap-px overflow-hidden sm:grid-cols-3" style={{ background: "var(--line)" }}>
+            <div className="bg-white px-6 py-5">
+              <Figure label="Probability of loss after two years" value={share(r.probBelowToday)} info="Share of the 5,000 paths that end the two years below today's price." />
+            </div>
+            <div className="bg-white px-6 py-5">
+              <Figure label="Probability of a loss of 30% or more after two years" value={share(r.probDown30)} info="Share of paths that end at least 30% below today's price." />
+            </div>
+            <div className="bg-white px-6 py-5">
+              <Figure label="Median maximum drawdown" value={share(r.medianMaxDrawdown)} info="For each path, the largest fall from a previous high to a later low (month-end prices); the median across paths." />
+            </div>
+          </section>
 
-      <section className="card-solid rounded-xl p-4">
-        <div className="lbl">Where the price ends in two years</div>
-        <div className="mt-2">
-          <Histogram
-            bins={range.bins}
-            spot={price}
-            markers={[
-              { value: price, label: "today", color: WARNING },
-              { value: range.p10, label: "10th", color: DESTRUCTIVE },
-              { value: range.p50, label: "target", color: BRAND },
-              { value: range.p90, label: "90th", color: SUCCESS },
-            ]}
-          />
-        </div>
-      </section>
+          <section>
+            <SectionTitle aside={`Volatility ${volPct}% a year · month-end values · ${r.paths.toLocaleString("en-US")} paths`}>Price paths over the next 24 months</SectionTitle>
+            <div className="surface p-5">
+              <FanChart fan={r.fan} spot={price} />
+              <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-[13px] muted">
+                <span>
+                  <Swatch opacity={0.2} /> Central 50% of paths (25th–75th percentile)
+                </span>
+                <span>
+                  <Swatch opacity={0.1} /> Central 80% (10th–90th percentile)
+                </span>
+                <span>
+                  <span className="mr-1 inline-block h-[2px] w-4 align-middle" style={{ background: ACCENT }} /> Median of the paths at each month (not one single path)
+                </span>
+                <span>
+                  <span className="mr-1 inline-block w-4 border-t border-dashed align-middle" style={{ borderColor: INK }} /> Current price {usd(price)}
+                </span>
+              </div>
+            </div>
+          </section>
 
-      <p className="muted text-[11px] leading-relaxed">
-        These numbers come from the stock&apos;s own price swings: {share(risk.vol)} a year
-        {forecast.volSource === "realized" ? ", measured over the last year of daily closes" : " (a default; too little price history to measure)"}. {risk.paths.toLocaleString()} paths start at
-        today&apos;s price and are centred on the 2-year target, so the middle always ends on it; the spread is a model, not extra targets. This is a different lens
-        from the earnings × P/E simulation on the 2-year forecast tab, so its chance of loss is usually higher. &quot;At some point&quot; and the worst drop use month-end prices.
-      </p>
+          <section className="max-w-[860px] space-y-2 text-[14.5px]">
+            <SectionTitle>Reading the downside</SectionTitle>
+            <p>
+              <b>Ending below versus falling along the way.</b> {share(r.probBelowToday)} of paths finish below today&apos;s price, but {share(r.probEverDown30)} are at least 30% below it at some month-end along the way. A loss during the period is more likely than a loss at the end.
+            </p>
+            <p>
+              <b>Finishing higher after a deep fall.</b> The typical path has a {share(r.medianMaxDrawdown)} drop from a high to a later low{median > price ? `, even though the median two-year price of ${usd(median)} is above today's price` : ""}. A stock can end the period above where it started and still fall sharply along the way.
+            </p>
+            <p className="muted">
+              These figures depend on the model&apos;s assumptions: volatility measured over the last year is assumed to persist, and the paths are centred on the fundamentals-driven median.
+            </p>
+          </section>
+
+          <section>
+            <Disclosure title="Additional risk statistics">
+              <table className="research max-w-[760px]">
+                <thead>
+                  <tr>
+                    <th>Statistic</th>
+                    <th>Measures</th>
+                    <th className="r">Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Probability of ending down 50% or more</td>
+                    <td className="muted">Terminal loss (two-year price vs today)</td>
+                    <td className="r">{share(r.probDown50, 1)}</td>
+                  </tr>
+                  <tr>
+                    <td>Probability of falling 30% below today&apos;s price at any month-end</td>
+                    <td className="muted">Loss vs the starting price during the period</td>
+                    <td className="r">{share(r.probEverDown30)}</td>
+                  </tr>
+                  <tr>
+                    <td>90th-percentile maximum drawdown</td>
+                    <td className="muted">Peak-to-trough fall; 1 path in 10 is this deep or deeper</td>
+                    <td className="r">{share(r.severeMaxDrawdown)}</td>
+                  </tr>
+                  <tr>
+                    <td>Annualized historical volatility</td>
+                    <td className="muted">{forecast.volSource === "realized" ? "Standard deviation of daily log returns, last year, × √252" : "Default (under 21 daily closes available)"}</td>
+                    <td className="r">{volPct}%</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p className="mt-2 text-[13px] muted">Drawdowns and “at any month-end” use month-end prices, so they may understate falls that recover within a month.</p>
+            </Disclosure>
+
+            <Disclosure title="Historical-volatility price distribution" note="Two-year prices from the 5,000 risk-model paths · middle 98% shown">
+              <DistributionChart
+                bins={r.terminalBins}
+                spot={price}
+                height={280}
+                ariaLabel="Distribution of two-year prices from the historical-volatility risk model"
+                markers={[
+                  { value: price, label: "Current", color: INK, dashed: true },
+                  { value: r.terminal.p10, label: "10th", color: INK2 },
+                  { value: r.terminal.p50, label: "Median", color: ACCENT },
+                  { value: r.terminal.p90, label: "90th", color: INK2 },
+                ]}
+              />
+              <p className="mt-2 max-w-[860px] text-[14px]">
+                The Forecast tab&apos;s distribution comes from 20,000 simulated earnings and P/E outcomes; this one from 5,000 price paths driven by historical volatility and anchored to that forecast&apos;s median. They share a centre, so they are not independent forecasts, but their spreads and loss probabilities differ because they model different sources of uncertainty: business fundamentals and valuation in one, observed price swings in the other.
+              </p>
+            </Disclosure>
+
+            <Disclosure title="Risk methodology">
+              <ul className="list-disc space-y-1.5 pl-4 text-[14px]">
+                <li>
+                  <b>Model:</b> geometric Brownian motion in log prices, the same family of model as a standard historical Monte Carlo, here with {r.paths.toLocaleString("en-US")} paths and {STEPS_PER_YEAR} steps a year (month-end) over 24 months, fixed random seed {RISK_SEED}.
+                </li>
+                <li>
+                  <b>Volatility:</b> standard deviation of the last year of daily log returns, annualized with √252 ({volPct}%{forecast.volSource === "default" ? ", default value: too little price history" : ""}).
+                </li>
+                <li>
+                  <b>Central path:</b> anchored to the fundamentals-driven median forecast of {usd(median)}. The log-price drift is μ = ln(median ÷ today&apos;s price) ÷ 2, so the median two-year price equals the anchor exactly; because the drift is defined on log prices, no −½σ² volatility adjustment is needed. The average simulated price is higher than the median.
+                </li>
+                <li>
+                  <b>Drawdown:</b> for each path, the largest fall from the highest month-end price so far to a later month-end price; the headline figure is the median across paths.
+                </li>
+                <li>
+                  <b>Why it differs from the Forecast tab:</b> the forecast&apos;s spread comes from uncertainty in earnings growth and the P/E multiple; this model&apos;s spread comes from the stock&apos;s observed price volatility, which is usually wider, so its loss probabilities are usually higher. Neither is forced to match the other.
+                </li>
+              </ul>
+            </Disclosure>
+          </section>
+        </>
+      )}
     </div>
   );
 }
 
-function Tile({ label, value, color, hint }: { label: string; value: string; color?: string; hint?: string }) {
-  return (
-    <div className="card-solid rounded-xl p-3.5">
-      <div className="lbl">{label}</div>
-      <div className="num mt-1 text-[22px]" style={color ? { color } : undefined}>{value}</div>
-      {hint ? <div className="muted num mt-0.5 text-[11px]">{hint}</div> : null}
-    </div>
-  );
+function Swatch({ opacity }: { opacity: number }) {
+  return <span className="mr-1 inline-block h-2.5 w-4 rounded-sm align-middle" style={{ background: ACCENT, opacity: opacity * 2.2 }} />;
 }

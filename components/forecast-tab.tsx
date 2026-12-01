@@ -1,312 +1,366 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { inputFacts, sameInputs, type FairValueResult, type Forecast, type ForecastInputs, type PeRange } from "@/lib/analyze";
+import { annualizedPct, inputFacts, validateInputs, type Forecast, type ForecastInputs, type PeRange } from "@/lib/analyze";
 import type { Snapshot } from "@/lib/snapshot";
 
-import { Histogram } from "./charts";
-import { BRAND, DESTRUCTIVE, SUCCESS, WARNING, share, signedPct, usd } from "./format";
+import { DistributionChart } from "./charts";
+import { ACCENT, INK, INK2, multiple, share, signedPct, tone, usd } from "./format";
+import { Disclosure, Figure, Info, PageIntro, SectionTitle, Unavailable } from "./ui";
 
-export function ForecastTab({
-  snapshot,
-  fair,
-  inputs,
-  pulled,
-  onChange,
-  onCalculate,
-  forecast,
-  stale,
-}: {
+interface Props {
   snapshot: Snapshot;
-  fair: FairValueResult | null;
   inputs: ForecastInputs;
   pulled: ForecastInputs;
-  onChange: (next: ForecastInputs) => void;
-  onCalculate: () => void;
-  forecast: Forecast | null;
+  forecast: Forecast;
   stale: boolean;
-}) {
-  // Bumped on reset so the text boxes re-read the pulled values.
-  const [resetKey, setResetKey] = useState(0);
-  const facts = inputFacts(snapshot, inputs);
-  const edited = !sameInputs(inputs, pulled);
-  const growth = facts.revenueGrowthPoints;
-  const set = (patch: Partial<ForecastInputs>) => onChange({ ...inputs, ...patch });
+  onChange: (i: ForecastInputs) => void;
+  onRun: () => void;
+  onReset: () => void;
+}
+
+export function ForecastTab({ snapshot, inputs, pulled, forecast, stale, onChange, onRun, onReset }: Props) {
+  const assumptionsRef = useRef<HTMLDetailsElement>(null);
+  const price = snapshot.currentPrice;
+  const o = forecast.outlook;
+  const median = forecast.median;
+  const openAssumptions = () => {
+    const el = assumptionsRef.current;
+    if (!el) return;
+    el.open = true;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
-    <div className="space-y-4">
-      <section className="card-solid rounded-xl p-4" key={`${snapshot.symbol}-${snapshot.pulledAt}-${resetKey}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="lbl">
-            Forecast inputs <span className="font-normal normal-case tracking-normal">· change any box to test your own view</span>
-          </div>
-          {edited ? (
-            <button
-              type="button"
-              className="text-xs underline"
-              style={{ color: WARNING }}
-              onClick={() => {
-                onChange(pulled);
-                setResetKey((k) => k + 1);
-              }}
-            >
-              Reset to pulled values
-            </button>
-          ) : null}
-        </div>
-        <div className="mt-2 grid grid-cols-1 gap-x-8 md:grid-cols-2">
-          <InputRow label="Earnings per share in 1 year" source={facts.fromFiscalYears ? "Analyst consensus, read off the fiscal-year estimates" : "Analyst consensus, next fiscal year"}>
-            <NumField value={inputs.eps1} pulled={pulled.eps1} onCommit={(v) => set({ eps1: v })} prefix="$" label="Earnings per share in 1 year" />
-          </InputRow>
-          <InputRow label="Earnings per share in 2 years" source={`Implied growth ${facts.growthPct == null ? "—" : signedPct(facts.growthPct)} a year`}>
-            <NumField value={inputs.eps2} pulled={pulled.eps2} onCommit={(v) => set({ eps2: v })} prefix="$" label="Earnings per share in 2 years" />
-          </InputRow>
-          <InputRow label="Own P/E, last 5 years" source="Low · typical · high (25th, 50th, 75th percentile)">
-            <RangeField value={inputs.ownPe} pulled={pulled.ownPe} onCommit={(v) => set({ ownPe: v })} label="Own P/E" />
-          </InputRow>
-          <InputRow label="Peer P/E" source={`Low · typical · high across ${facts.peerCount} peer${facts.peerCount === 1 ? "" : "s"}`}>
-            <RangeField value={inputs.peerPe} pulled={pulled.peerPe} onCommit={(v) => set({ peerPe: v })} label="Peer P/E" />
-          </InputRow>
-          <InputRow label="3-month average price" source="Last 63 trading days; steadies the starting P/E">
-            <NumField value={inputs.anchorPrice} pulled={pulled.anchorPrice} onCommit={(v) => set({ anchorPrice: v })} prefix="$" label="3-month average price" />
-          </InputRow>
-          <InputRow label="Revenue growth spread" source={`Last ${growth.length} year-over-year readings; sets how wide growth can vary`}>
-            <span className="num text-sm">
-              {growth.length ? `${signedPct(Math.min(...growth), 0)} to ${signedPct(Math.max(...growth), 0)}` : "—"}
-            </span>
-          </InputRow>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button type="button" className="btn btn-teal" onClick={onCalculate} disabled={!!snapshot.unsupported}>
-            Calculate 2-year
-          </button>
-          <span className="muted text-xs">
-            20,000 simulated two-year paths of earnings × P/E, from {usd(facts.currentPrice)} today
-            {facts.gaapTtmEps != null ? ` · reported EPS last 12 months ${usd(facts.gaapTtmEps)}` : ""}
-            {facts.adjustedTtmEps != null ? ` · analyst-adjusted ${usd(facts.adjustedTtmEps)}` : ""}
-          </span>
-        </div>
-      </section>
+    <div className="space-y-12">
+      <PageIntro title="Forecast">
+        A distribution of possible share prices two years from today, built from 20,000 simulated combinations of future earnings per share and the P/E multiple the market pays for them.
+      </PageIntro>
 
-      {forecast ? <Results snapshot={snapshot} fair={fair} forecast={forecast} stale={stale} /> : null}
+      {stale ? (
+        <div className="rounded-md border border-line bg-white px-4 py-3 text-[14px]">
+          Assumptions have changed since this forecast was generated. <button type="button" className="link font-medium" onClick={onRun}>Run forecast</button> to update the results.
+        </div>
+      ) : null}
+
+      {o.ok && median != null ? (
+        <>
+          {/* 2–4: median forecast, returns, current price */}
+          <section className="surface flex flex-wrap items-end justify-between gap-6 p-6">
+            <div className="flex flex-wrap items-end gap-x-12 gap-y-5">
+              <Figure label="Median two-year price forecast" info="The 50th percentile of the 20,000 simulated share prices two years from today." value={usd(median)} size="lg" color={ACCENT} />
+              <Figure label="Implied two-year price return" value={signedPct(price ? (median / price - 1) * 100 : null)} color={tone(price ? median - price : null)} />
+              <Figure label="Annualized price return" info="(Median ÷ current price)^(1/2) − 1." value={signedPct(annualizedPct(median, price))} color={tone(annualizedPct(median, price))} />
+              <Figure label="Current market price" value={usd(price)} />
+            </div>
+            <button type="button" className="btn" onClick={openAssumptions}>
+              Edit assumptions
+            </button>
+            <p className="w-full text-[13px] muted">Price returns only; dividends are not included. Estimates from a model, not predictions.</p>
+          </section>
+
+          {/* 5: scenarios */}
+          <section>
+          <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
+            {o.scenarios.map((sc) => {
+              const ann = annualizedPct(sc.price, price);
+              const name = sc.key === "bear" ? "Bear · 10th percentile" : sc.key === "base" ? "Base · 50th percentile" : "Bull · 90th percentile";
+              return (
+                <div key={sc.key} className="bg-white px-6 py-4">
+                  <div className="label">{name}</div>
+                  <div className="tnum mt-1 text-[23px] font-semibold">{usd(sc.price)}</div>
+                  <div className="tnum text-[13px]" style={{ color: tone(ann) }}>
+                    {signedPct(ann)} a year
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[13px] muted">Percentiles of the simulated prices, not the best or worst possible outcomes.</p>
+          </section>
+
+          {/* 6: distribution */}
+          <section>
+            <SectionTitle aside={`${o.simulation?.paths.toLocaleString("en-US") ?? "20,000"} simulated outcomes · middle 98% shown`}>Two-year price distribution</SectionTitle>
+            <div className="surface p-5">
+              <DistributionChart
+                bins={o.simulation?.bins ?? []}
+                spot={price}
+                ariaLabel="Distribution of simulated share prices in two years"
+                height={340}
+                markers={[
+                  ...(price != null ? [{ value: price, label: "Current", color: INK, dashed: true }] : []),
+                  { value: o.scenarios[0]!.price, label: "Bear (10th)", color: INK2 },
+                  { value: median, label: "Median", color: ACCENT },
+                  { value: o.scenarios[2]!.price, label: "Bull (90th)", color: INK2 },
+                ]}
+              />
+              <p className="mt-2 text-[14px]">
+                Under the selected assumptions, 80% of simulated terminal prices fall between <span className="tnum">{usd(o.scenarios[0]!.price)}</span> and <span className="tnum">{usd(o.scenarios[2]!.price)}</span>{" "}
+                <span className="muted">(10th to 90th percentile). This is a model-implied range, not a statistically validated confidence interval.</span>
+              </p>
+            </div>
+          </section>
+
+          {/* 7: probabilities */}
+          <section className="flex flex-wrap gap-x-16 gap-y-5">
+            <Figure label="Probability of ending below today's price" value={share(o.simulation?.probLoss ?? null)} info="Share of the 20,000 simulated prices that end below the current price." />
+            <Figure label="Probability of at least 10% a year" value={share(o.simulation?.probTenPctYear ?? null)} info="Share of simulated prices at or above the current price × 1.1² (a 10% annualized price return over two years)." />
+            <p className="basis-full text-[13px] muted">Shares of simulated outcomes under the model&apos;s assumptions, not calibrated probabilities of what the market will do.</p>
+          </section>
+
+          {/* 8: scenario analysis */}
+          <section>
+            <SectionTitle>Scenario analysis</SectionTitle>
+            <div className="surface overflow-x-auto p-2">
+              <table className="research">
+                <thead>
+                  <tr>
+                    <th>Scenario</th>
+                    <th className="r">
+                      Earnings growth, year 1 → 2
+                      <Info text="Growth of EPS from one year out to two years out (one year of growth, not annualized over both years)." />
+                    </th>
+                    <th className="r">EPS in two years</th>
+                    <th className="r">Terminal P/E</th>
+                    <th className="r">Implied share price</th>
+                    <th className="r">Annualized price return</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {o.scenarios.map((sc) => {
+                    const ann = annualizedPct(sc.price, price);
+                    return (
+                      <tr key={sc.key}>
+                        <td className="font-medium">{sc.label}</td>
+                        <td className="r">{signedPct(sc.growthPct)}</td>
+                        <td className="r">{usd(sc.eps2y)}</td>
+                        <td className="r">{multiple(sc.multiple)}</td>
+                        <td className="r font-medium">{usd(sc.price)}</td>
+                        <td className="r" style={{ color: tone(ann) }}>
+                          {signedPct(ann)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-[13px] muted">
+              Illustrative combinations: each row shows the typical earnings growth and P/E of the simulated outcomes around that percentile (the middle 2% of paths nearest it), with EPS = price ÷ P/E so every row multiplies out.
+            </p>
+            <p className="mt-2 text-[14px]">
+              At the base-case EPS of <span className="tnum">{usd(o.scenarios[1]!.eps2y)}</span>, a one-turn increase in the terminal P/E multiple increases the implied stock price by approximately <span className="tnum font-medium">{usd(o.scenarios[1]!.eps2y)}</span> (price = EPS × P/E, so each turn of P/E adds one EPS).
+            </p>
+          </section>
+        </>
+      ) : (
+        <Unavailable title="Forecast unavailable" reason={o.ok ? "No median could be computed." : o.reason} />
+      )}
+
+      {/* 9: model assumptions */}
+      <section>
+        <details ref={assumptionsRef} className="disclosure" open={!o.ok}>
+          <summary>
+            Model assumptions<span className="summary-note">{forecast.edited ? "Includes your changes" : "As retrieved"}</span>
+          </summary>
+          <div className="disclosure-body">
+            <AssumptionsEditor snapshot={snapshot} inputs={inputs} pulled={pulled} onChange={onChange} onRun={onRun} onReset={onReset} />
+            {o.ok ? <MethodDetails forecast={forecast} snapshot={snapshot} /> : null}
+          </div>
+        </details>
+      </section>
     </div>
   );
 }
 
-function Results({ snapshot, fair, forecast, stale }: { snapshot: Snapshot; fair: FairValueResult | null; forecast: Forecast; stale: boolean }) {
-  const o = forecast.outlook;
-  if (!o.ok) {
-    return (
-      <div className="card-solid rounded-xl p-4 text-sm" style={{ color: WARNING }}>
-        No forecast: {o.reason}.
-      </div>
-    );
-  }
-  const price = snapshot.currentPrice;
-  const sc = (k: "bear" | "base" | "bull") => o.scenarios.find((s) => s.key === k)!;
-  const bear = sc("bear"), base = sc("base"), bull = sc("bull");
-  const q = forecast.quote;
-  const upside = q && price ? (q.target / price - 1) * 100 : null;
-  const a = snapshot.analyst;
-  const notes = [...(o.flags ?? []), ...(o.caution ? [o.caution] : [])];
+// ─── Editor ──────────────────────────────────────────────────────────
+
+function AssumptionsEditor({ snapshot, inputs, pulled, onChange, onRun, onReset }: Omit<Props, "forecast" | "stale">) {
+  const problems = validateInputs(inputs);
+  const facts = inputFacts(snapshot, inputs);
+  const src = (changed: boolean, original: string) => (changed ? "Your assumption" : original);
+  const setRange = (key: "ownPe" | "peerPe", part: keyof PeRange, v: number | null) => {
+    const cur = inputs[key] ?? pulled[key] ?? { p25: 0, p50: 0, p75: 0 };
+    onChange({ ...inputs, [key]: v == null && !inputs[key] ? null : { ...cur, [part]: v ?? NaN } });
+  };
   return (
-    <section className="space-y-4" style={stale ? { opacity: 0.55 } : undefined}>
-      {stale ? (
-        <div className="text-xs" style={{ color: WARNING }}>
-          The inputs changed since this was calculated. Press Calculate 2-year to refresh.
-        </div>
-      ) : null}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
-        <div className="card-glow rounded-xl p-4">
-          <div className="lbl">2-year target{forecast.edited ? " · your inputs" : ""}</div>
-          <div className="num mt-1 text-[28px]" style={{ color: BRAND }}>{usd(q?.target)}</div>
-          <div className="num text-xs" style={{ color: upside != null && upside < 0 ? DESTRUCTIVE : SUCCESS }}>{signedPct(upside)} vs now</div>
-        </div>
-        <Case label="Bear · 10th percentile" price={bear.price} cagr={bear.impliedCagrPct} color={DESTRUCTIVE} />
-        <Case label="Base · median" price={base.price} cagr={base.impliedCagrPct} />
-        <Case label="Bull · 90th percentile" price={bull.price} cagr={bull.impliedCagrPct} color={SUCCESS} />
+    <div className="max-w-[900px]">
+      <table className="research">
+        <thead>
+          <tr>
+            <th>Assumption</th>
+            <th>Source</th>
+            <th className="r" colSpan={3}>
+              Value
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Expected EPS in one year</td>
+            <td className="muted">{src(inputs.eps1 !== pulled.eps1, facts.fromFiscalYears ? "Analyst consensus" : "Analyst consensus (next fiscal year)")}</td>
+            <td colSpan={3} className="r">
+              <NumField value={inputs.eps1} prefix="$" onChange={(v) => onChange({ ...inputs, eps1: v })} />
+            </td>
+          </tr>
+          <tr>
+            <td>Expected EPS in two years</td>
+            <td className="muted">{src(inputs.eps2 !== pulled.eps2, facts.fromFiscalYears ? "Analyst consensus" : "Consensus grown at the consensus growth rate")}</td>
+            <td colSpan={3} className="r">
+              <NumField value={inputs.eps2} prefix="$" onChange={(v) => onChange({ ...inputs, eps2: v })} />
+            </td>
+          </tr>
+          <RangeRow label="Historical P/E range" note="Low · typical · high (25th / 50th / 75th percentile)" source={src(JSON.stringify(inputs.ownPe) !== JSON.stringify(pulled.ownPe), "Historical data, up to 5 years")} range={inputs.ownPe} onSet={(p, v) => setRange("ownPe", p, v)} />
+        </tbody>
+      </table>
+
+      <div className="mt-4">
+        <Disclosure title="Advanced assumptions" note="Peer P/E range and the starting-price average">
+          <table className="research max-w-[900px]">
+            <tbody>
+              <RangeRow label="Peer P/E range" note={`Used when the company has no usable P/E history · ${facts.peerCount} peers with a P/E`} source={src(JSON.stringify(inputs.peerPe) !== JSON.stringify(pulled.peerPe), "Peer data")} range={inputs.peerPe} onSet={(p, v) => setRange("peerPe", p, v)} />
+              <tr>
+                <td>
+                  Three-month average price
+                  <div className="text-[12.5px] muted">Today&apos;s P/E is measured on this average (last 63 trading days)</div>
+                </td>
+                <td className="muted">{src(inputs.anchorPrice !== pulled.anchorPrice, "Historical data")}</td>
+                <td colSpan={3} className="r">
+                  <NumField value={inputs.anchorPrice} prefix="$" onChange={(v) => onChange({ ...inputs, anchorPrice: v })} />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </Disclosure>
       </div>
 
-      {notes.length ? (
-        <ul className="space-y-0.5 text-xs" style={{ color: WARNING }}>
-          {notes.map((n) => (
-            <li key={n}>⚑ {n}</li>
+      {problems.length ? (
+        <ul className="mt-3 list-disc pl-5 text-[13.5px]" style={{ color: "#7d3532" }}>
+          {problems.map((p) => (
+            <li key={p}>{p}</li>
           ))}
         </ul>
       ) : null}
-
-      {o.simulation ? (
-        <div className="card-solid rounded-xl p-4">
-          <div className="lbl">Simulated prices in two years</div>
-          <div className="mt-2">
-            <Histogram
-              bins={o.simulation.bins}
-              spot={price}
-              markers={[
-                ...(price != null ? [{ value: price, label: "today", color: WARNING }] : []),
-                { value: bear.price, label: "bear", color: DESTRUCTIVE },
-                { value: base.price, label: "base", color: "#e6edf5" },
-                { value: bull.price, label: "bull", color: SUCCESS },
-              ]}
-            />
-          </div>
-          <p className="muted mt-2 text-xs leading-relaxed">
-            Chance of ending below today&apos;s price: <b className="num text-[#e6edf5]">{share(o.simulation.probLoss)}</b> · chance of at least 10% a year:{" "}
-            <b className="num text-[#e6edf5]">{share(o.simulation.probTenPctYear)}</b> · each 1 turn of P/E moves the base price by{" "}
-            <b className="num text-[#e6edf5]">{usd(o.sensitivity.perPeTurn)}</b>
-            {o.sensitivity.multipleShareOfSpread != null ? (
-              <>
-                {" "}· the P/E explains <b className="num text-[#e6edf5]">{share(o.sensitivity.multipleShareOfSpread)}</b> of the uncertainty, earnings the rest
-              </>
-            ) : null}
-            .
-          </p>
-        </div>
-      ) : null}
-
-      <div className="card-solid overflow-x-auto rounded-xl p-4">
-        <div className="lbl">How each case is built</div>
-        <table className="mt-2 w-full text-sm">
-          <thead>
-            <tr className="lbl border-b border-[hsl(215_30%_22%)] text-left">
-              <th className="px-2 py-2">Case</th>
-              <th className="px-2 py-2 text-right">Earnings growth</th>
-              <th className="px-2 py-2 text-right">EPS in 2 years</th>
-              <th className="px-2 py-2 text-right">P/E paid then</th>
-              <th className="px-2 py-2 text-right">Price</th>
-              <th className="px-2 py-2 text-right">Return a year</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[bear, base, bull].map((s) => (
-              <tr key={s.key} className="border-b border-[hsl(215_30%_18%)] last:border-0">
-                <td className="px-2 py-2">{s.label}</td>
-                <td className="num px-2 py-2 text-right">{signedPct(s.growthPct)}</td>
-                <td className="num px-2 py-2 text-right">{usd(s.eps2y)}</td>
-                <td className="num px-2 py-2 text-right">{s.multiple.toFixed(1)}×</td>
-                <td className="num px-2 py-2 text-right">{usd(s.price)}</td>
-                <td className="num px-2 py-2 text-right" style={{ color: s.impliedCagrPct != null && s.impliedCagrPct < 0 ? DESTRUCTIVE : SUCCESS }}>{signedPct(s.impliedCagrPct)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="muted mt-2 text-xs">
-          Target = (bear + 4 × base + bull) ÷ 6. EPS here is on the reported basis of the P/E{o.epsBasisRatio != null && o.epsBasisRatio < 1 ? ` (analyst estimates × ${o.epsBasisRatio.toFixed(2)})` : ""}.
-          {q ? <> Plan price, a buying level {Number((q.discountRate * 100).toFixed(1))}% under the target: <span className="num text-[#e6edf5]">{usd(q.discountPrice)}</span>.</> : null}
-        </p>
+      <div className="mt-4 flex gap-2">
+        <button type="button" className="btn btn-primary" onClick={onRun} disabled={problems.length > 0}>
+          Run forecast
+        </button>
+        <button type="button" className="btn" onClick={onReset}>
+          Reset assumptions
+        </button>
       </div>
-
-      <div className="card-solid overflow-x-auto rounded-xl p-4">
-        <div className="lbl">All prices, side by side</div>
-        <table className="mt-2 w-full text-sm">
-          <thead>
-            <tr className="lbl border-b border-[hsl(215_30%_22%)] text-left">
-              <th className="px-2 py-2">Source</th>
-              <th className="px-2 py-2">Horizon</th>
-              <th className="px-2 py-2 text-right">Low / bear</th>
-              <th className="px-2 py-2 text-right">Mid / base</th>
-              <th className="px-2 py-2 text-right">High / bull</th>
-              <th className="px-2 py-2">What it is</th>
-            </tr>
-          </thead>
-          <tbody>
-            <Source name="Analysts" horizon="1 year" low={a?.analyst_target_low} mid={a?.analyst_target_mean} high={a?.analyst_target_high} what={`Published price targets${a?.analyst_count ? ` (${a.analyst_count})` : ""}`} />
-            <Source name="Outlook" horizon="2 years" low={bear.price} mid={base.price} high={bull.price} what="Earnings × P/E, simulated" />
-            <Source name="2-year target" horizon="2 years" low={q?.bandLow} mid={q?.target} high={q?.bandHigh} what="Weighted average of the three cases; low and high are the target ± (bull − bear) ÷ 6" lead />
-            <Source name="Range" horizon="2 years" low={forecast.range?.p10} mid={forecast.quote?.target ?? forecast.range?.p50} high={forecast.range?.p90} what={`Around the target, from the stock's ${share(forecast.vol)} yearly volatility`} />
-            <Source name="Fair value" horizon="Today" low={fair?.aggregate.low} mid={fair?.aggregate.mid} high={fair?.aggregate.high} what="Blend of valuation methods; worth now, not a forecast" />
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function Case({ label, price, cagr, color }: { label: string; price: number; cagr: number | null; color?: string }) {
-  return (
-    <div className="card-solid rounded-xl p-4">
-      <div className="lbl">{label}</div>
-      <div className="num mt-1 text-[24px]" style={color ? { color } : undefined}>{usd(price)}</div>
-      <div className="num muted text-xs">{signedPct(cagr)} / yr</div>
     </div>
   );
 }
 
-function Source({ name, horizon, low, mid, high, what, lead }: { name: string; horizon: string; low?: number | null; mid?: number | null; high?: number | null; what: string; lead?: boolean }) {
+function RangeRow({ label, note, source, range, onSet }: { label: string; note: string; source: string; range: PeRange | null; onSet: (part: keyof PeRange, v: number | null) => void }) {
   return (
-    <tr className="border-b border-[hsl(215_30%_18%)] last:border-0">
-      <td className="px-2 py-2" style={lead ? { color: BRAND, fontWeight: 600 } : undefined}>{name}</td>
-      <td className="muted px-2 py-2 text-xs">{horizon}</td>
-      <td className="num px-2 py-2 text-right">{usd(low)}</td>
-      <td className="num px-2 py-2 text-right" style={lead ? { color: BRAND } : undefined}>{usd(mid)}</td>
-      <td className="num px-2 py-2 text-right">{usd(high)}</td>
-      <td className="muted px-2 py-2 text-xs">{what}</td>
+    <tr>
+      <td>
+        {label}
+        <div className="text-[12.5px] muted">{note}</div>
+      </td>
+      <td className="muted">{range ? source : "Unavailable"}</td>
+      {(["p25", "p50", "p75"] as const).map((k) => (
+        <td key={k} className="r w-[110px]">
+          <NumField value={range ? range[k] : null} suffix="×" onChange={(v) => onSet(k, v)} />
+        </td>
+      ))}
     </tr>
   );
 }
 
-function InputRow({ label, source, children }: { label: string; source: string; children: React.ReactNode }) {
+/** A number box that keeps what is typed until it parses; empty → null. */
+function NumField({ value, onChange, prefix, suffix }: { value: number | null; onChange: (v: number | null) => void; prefix?: string; suffix?: string }) {
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? (value == null || !Number.isFinite(value) ? "" : String(Math.round(value * 100) / 100));
+  const invalid = text != null && text.trim() !== "" && !Number.isFinite(Number(text));
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-[hsl(215_30%_18%)] py-2.5">
-      <div>
-        <div className="text-sm">{label}</div>
-        <div className="text-[11px] text-[#6f8198]">{source}</div>
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-
-const parse = (s: string): number | null => {
-  const n = Number(s.replace(/[$,\s]/g, ""));
-  return s.trim() !== "" && Number.isFinite(n) && n > 0 ? n : null;
-};
-const show = (n: number | null | undefined) => (n == null ? "" : String(Math.round(n * 100) / 100));
-
-function NumField({ value, pulled, onCommit, prefix, label }: { value: number | null; pulled: number | null; onCommit: (v: number | null) => void; prefix?: string; label: string }) {
-  const [text, setText] = useState(show(value));
-  return (
-    <span className="num inline-flex items-center gap-1 text-sm">
+    <span className="inline-flex items-center justify-end gap-1">
       {prefix ? <span className="muted">{prefix}</span> : null}
       <input
-        className={`field num w-24 text-right text-sm ${value !== pulled ? "changed" : ""}`}
+        className={`field field-sm tnum !w-[96px] ${invalid ? "invalid" : ""}`}
         inputMode="decimal"
-        aria-label={label}
-        value={text}
+        value={shown}
         onChange={(e) => {
           setText(e.target.value);
-          onCommit(parse(e.target.value));
+          const t = e.target.value.trim();
+          if (t === "") onChange(null);
+          else if (Number.isFinite(Number(t))) onChange(Number(t));
         }}
+        onBlur={() => setText(null)}
       />
+      {suffix ? <span className="muted">{suffix}</span> : null}
     </span>
   );
 }
 
-function RangeField({ value, pulled, onCommit, label }: { value: PeRange | null; pulled: PeRange | null; onCommit: (v: PeRange | null) => void; label: string }) {
-  const [t, setT] = useState<[string, string, string]>([show(value?.p25), show(value?.p50), show(value?.p75)]);
-  const changed = JSON.stringify(value) !== JSON.stringify(pulled);
-  const names = ["low", "typical", "high"];
+// ─── Methodology details (read-only) ─────────────────────────────────
+
+function MethodDetails({ forecast }: { forecast: Forecast; snapshot: Snapshot }) {
+  const o = forecast.outlook;
+  if (!o.ok) return null;
+  const sim = o.simulation;
+  const multSource: Record<string, string> = {
+    own_history: "the company's own 5-year P/E range",
+    peers: "the peer P/E range",
+    trailing_pe: "today's trailing P/E (no P/E range available)",
+    default: "a default range (no P/E data available)",
+  };
+  const rows: [string, string, string][] = [
+    ["Starting EPS (year one)", `${usd(o.forwardEps)} — consensus${o.epsBasis === "aligned" && o.epsBasisRatio ? `, scaled × ${o.epsBasisRatio.toFixed(2)} to the reported-earnings basis of the P/E multiples` : ""}`, "Analyst consensus"],
+    ["Expected growth, year 1 → 2", `${signedPct(o.consensusGrowthPct)}`, "Analyst consensus"],
+    [
+      "Median terminal P/E",
+      o.multipleSource === "own_history"
+        ? `${multiple(o.multiples?.base ?? null)}: today's P/E (three-month average price ÷ trailing EPS, or ÷ forward EPS if the trailing P/E is distorted), kept between the 25th and 75th percentile of the company's own P/E history`
+        : `${multiple(o.multiples?.base ?? null)}: from ${multSource[o.multipleSource] ?? "the available P/E data"}`,
+      o.multipleSource === "own_history" || o.multipleSource === "peers" ? "Historical data" : "Model assumption",
+    ],
+    ["P/E uncertainty", `±${Math.round((sim?.multipleSigma ?? 0) * 100)}% (one standard deviation, log scale), set so the 25th–75th percentile terminal P/E spans ${multiple(o.multiples?.bear ?? null)}–${multiple(o.multiples?.bull ?? null)}; kept within 8%–40%`, "Derived from historical data"],
+    [
+      "Earnings growth uncertainty",
+      `±${sim?.growthSigmaPct ?? "—"} points (one standard deviation) on year-two growth, set so the 10th–90th percentile of growth lies ± the largest of: half the expected growth rate, 5 points, or the standard deviation of recent year-over-year revenue growth (${o.growthSpreadPct.toFixed(1)} points, capped at 20). Revenue variability is a proxy, not measured EPS volatility.`,
+      "Model assumption",
+    ],
+    ["Year-one EPS estimate error", `±${Math.round((sim?.epsSigma ?? 0) * 100)}% (one standard deviation, log scale), a typical size of a year-ahead consensus miss`, "Model assumption"],
+    ["Growth–P/E correlation", `${sim?.correlation ?? "—"} — faster growth tends to come with a higher multiple`, "Model assumption"],
+    ["Simulated outcomes", `${sim?.paths.toLocaleString("en-US") ?? "—"}, fixed random seed ${sim?.seed ?? "—"} (same inputs give the same results)`, "Model setting"],
+  ];
   return (
-    <span className="inline-flex items-center gap-1">
-      {t.map((s, i) => (
-        <input
-          key={i}
-          className={`field num w-[68px] text-right text-sm ${changed ? "changed" : ""}`}
-          inputMode="decimal"
-          aria-label={`${label} ${names[i]}`}
-          placeholder="—"
-          value={s}
-          onChange={(e) => {
-            const next = [...t] as [string, string, string];
-            next[i] = e.target.value;
-            setT(next);
-            const [a, b, c] = next.map(parse);
-            // All three, in order, or the range is not used.
-            onCommit(a != null && b != null && c != null && a <= b && b <= c ? { p25: a, p50: b, p75: c } : null);
-          }}
-        />
-      ))}
-    </span>
+    <div className="mt-8">
+      <div className="text-[16px] font-semibold">How the simulation is built</div>
+      <p className="mt-1 max-w-[860px] text-[14px]">
+        Each simulated outcome: EPS in one year = consensus × e<sup>ε</sup> (estimate error); EPS in two years = that × (1 + growth), growth drawn around consensus; terminal P/E = median P/E × e<sup>shock</sup>; price = EPS in two years × terminal P/E. Growth and P/E shocks are normal and correlated; the P/E is kept between 5× and 150× and growth between −20% and +80%.
+      </p>
+      <table className="research mt-3 max-w-[960px]">
+        <thead>
+          <tr>
+            <th>Parameter</th>
+            <th>Value and basis</th>
+            <th>Type</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([k, v, t]) => (
+            <tr key={k}>
+              <td className="whitespace-nowrap">{k}</td>
+              <td>{v}</td>
+              <td className="whitespace-nowrap muted">{t}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {o.flags?.length || o.caution ? (
+        <ul className="mt-3 list-disc pl-5 text-[13px] muted">
+          {o.caution ? <li>{o.caution}</li> : null}
+          {o.flags?.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }

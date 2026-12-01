@@ -81,7 +81,7 @@ export function sampleSnapshot(now: Date = SAMPLE_AS_OF): Snapshot {
   return {
     symbol: SAMPLE_SYMBOL,
     name: "Demo Semiconductor Corp (sample data)",
-    exchange: "Sample",
+    exchange: null,
     pulledAt: now.toISOString(),
     asOf: iso(now),
     sample: true,

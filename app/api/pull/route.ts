@@ -1,5 +1,5 @@
 /**
- * POST /api/pull  { symbol }  →  { ok: true, snapshot } | { ok: false, error }
+ * POST /api/pull  { symbol }  →  { ok: true, snapshot } | { ok: false, error, code }
  *
  * Pulls one symbol live from the data provider. Nothing is stored. The key
  * stays on the server. Symbol DEMO returns the built-in sample company and
@@ -23,25 +23,34 @@ export async function POST(req: Request) {
     // fall through to the validation message
   }
   if (!SYMBOL_RE.test(symbol)) {
-    return NextResponse.json({ ok: false, error: "Enter a stock symbol, for example NVDA." }, { status: 400 });
+    return fail("invalid_symbol", "Enter a valid stock ticker, for example AAPL.", 400);
   }
   if (symbol === SAMPLE_SYMBOL) return NextResponse.json({ ok: true, snapshot: sampleSnapshot() });
 
   const apiKey = process.env.FMP_API_KEY?.trim();
+  // Configuration details stay in the server log, never on screen.
   if (!apiKey) {
-    return NextResponse.json(
-      { ok: false, error: "The data provider key (FMP_API_KEY) is not set on the server. Symbol DEMO works without it." },
-      { status: 500 },
-    );
+    console.error("[pull] FMP_API_KEY is not set");
+    return fail("live_unavailable", "Live market data is not available right now. You can still explore the demo company.", 503);
   }
   try {
     const snapshot = await pullSnapshot(symbol, apiKey);
     if (snapshot.quarters.length === 0 && snapshot.priceHistory.length === 0) {
-      const why = snapshot.errors[0] ? ` (${snapshot.errors[0]})` : "";
-      return NextResponse.json({ ok: false, error: `Nothing came back for ${symbol}. Check the symbol${why}.` }, { status: 404 });
+      const all = snapshot.errors.join(" ");
+      if (/\b429\b/.test(all)) return fail("rate_limited", "The data provider's request limit has been reached. Please wait a minute and try again.", 429);
+      if (/\b(401|403)\b/.test(all)) {
+        console.error(`[pull] provider refused the key: ${all}`);
+        return fail("live_unavailable", "Live market data is not available right now. You can still explore the demo company.", 503);
+      }
+      return fail("not_found", `No market data was found for ${symbol}. Check the ticker symbol.`, 404);
     }
     return NextResponse.json({ ok: true, snapshot });
   } catch (err) {
-    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : "Pull failed." }, { status: 502 });
+    console.error(`[pull] ${symbol}: ${err instanceof Error ? err.message : String(err)}`);
+    return fail("provider_error", "The data provider could not be reached. Please try again in a moment.", 502);
   }
+}
+
+function fail(code: string, error: string, status: number) {
+  return NextResponse.json({ ok: false, code, error }, { status });
 }

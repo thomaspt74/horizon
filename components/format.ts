@@ -1,19 +1,24 @@
-export const SUCCESS = "hsl(142 71% 65%)";
-export const DESTRUCTIVE = "hsl(0 91% 75%)";
-export const BRAND = "hsl(171 77% 64%)";
-export const WARNING = "hsl(45 96% 64%)";
+/** Horizon palette, for inline styles where colour carries meaning. */
+export const INK = "#172B3A";
+export const INK2 = "#64748B";
+export const ACCENT = "#176B5B";
+export const POS = "#247A54";
+export const NEG = "#B85450";
+export const LINE = "#E0E5E8";
+export const CHART = "#8294A0";
 
 export function usd(v: number | null | undefined, digits = 2): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
+/** $2.54T, $94.2B, $512M. */
 export function compactUsd(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const abs = Math.abs(v);
   const sign = v < 0 ? "−" : "";
   if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(1)}B`;
   if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(0)}M`;
   return usd(v, 0);
 }
@@ -34,7 +39,14 @@ export function share(v: number | null | undefined, digits = 0): string {
   return `${(v * 100).toFixed(digits)}%`;
 }
 
-export function tone(v: number | null | undefined): string | undefined {
-  if (v == null || !Number.isFinite(v) || v === 0) return undefined;
-  return v > 0 ? SUCCESS : DESTRUCTIVE;
+/** 28.43 → "28.4×". */
+export function multiple(v: number | null | undefined, digits = 1): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return `${v.toFixed(digits)}×`;
+}
+
+/** Muted red for negative, restrained green for positive, ink otherwise. */
+export function tone(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v) || Math.abs(v) < 1e-9) return INK;
+  return v > 0 ? POS : NEG;
 }

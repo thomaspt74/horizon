@@ -64,11 +64,11 @@ export interface RiskResult {
   severeMaxDrawdown: number;
   /** Terminal (two-year) prices of the same paths: 10th / 50th / 90th percentile. */
   terminal: { p10: number; p50: number; p90: number };
-  /** Histogram of the terminal prices (between the 1st and 99th percentile, 40 bins). */
+  /** Histogram of the terminal prices between their 1st and 99th percentile (40 bins); the 2 % in the tails are not drawn. */
   terminalBins: { lo: number; hi: number; count: number }[];
 }
 
-/** Histogram of values between their 1st and 99th percentile. Values outside fall in the end bins. */
+/** Histogram of values between their 1st and 99th percentile. Values outside are left out (not piled into the end bins). */
 export function histogram(values: number[], bins = 40): { lo: number; hi: number; count: number }[] {
   const lo = percentile(values, 0.01);
   const hi = percentile(values, 0.99);
@@ -76,8 +76,8 @@ export function histogram(values: number[], bins = 40): { lo: number; hi: number
   const w = (hi - lo) / bins;
   const out = Array.from({ length: bins }, (_, i) => ({ lo: lo + i * w, hi: lo + (i + 1) * w, count: 0 }));
   for (const v of values) {
-    const k = Math.min(bins - 1, Math.max(0, Math.floor((v - lo) / w)));
-    out[k]!.count++;
+    if (v < lo || v > hi) continue;
+    out[Math.min(bins - 1, Math.floor((v - lo) / w))]!.count++;
   }
   return out;
 }

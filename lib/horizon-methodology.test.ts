@@ -50,6 +50,9 @@ describe("historical-volatility risk model calibration", () => {
     // Paths that end far above the start still have drawdowns along the way.
     expect(r.medianMaxDrawdown).toBeGreaterThan(0);
     expect(r.probBelowToday).toBeLessThan(r.medianMaxDrawdown + 1);
-    expect(r.terminalBins.reduce((a, b) => a + b.count, 0)).toBe(r.paths);
+    // The chart shows the middle 98 % of outcomes; the tails are left out, not piled into the end bins.
+    const shown = r.terminalBins.reduce((a, b) => a + b.count, 0);
+    expect(shown / r.paths).toBeGreaterThan(0.97);
+    expect(shown / r.paths).toBeLessThan(0.99);
   });
 });
