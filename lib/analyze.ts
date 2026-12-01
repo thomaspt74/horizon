@@ -1,17 +1,15 @@
 /**
  * From a Snapshot to every number on screen. PURE: runs in the browser.
  *
- *   fairValue()      ten valuation methods + the blended low / mid / high (worth today)
- *   defaultInputs()  the six forecast inputs as pulled (the editable panel)
- *   runForecast()    two-year outlook (Bear / Base / Bull), the 2-year target,
- *                    the range around it, and the risk view
+ *   keyMetrics()     the six headline figures on the Fundamentals tab
+ *   fairValue()      the ten valuation methods + the composite valuation estimate (lib/composite.ts)
+ *   defaultInputs()  the forecast assumptions as pulled (the editable "Model assumptions")
+ *   runForecast()    Model A, the fundamentals-driven forecast (median, bear / base / bull), and
+ *                    Model B, the historical-volatility risk model anchored to Model A's median
  *
- * The calculations are OptionJournal's own modules, unchanged; this file
- * only assembles their inputs from the snapshot instead of from a database
- * (it mirrors lib/fair-value/compute.ts + inputs.ts and
- * lib/fundamentals/outlook-service.ts there).
+ * The valuation and forecast modules started as copies of OptionJournal's; Horizon owns its copies now.
  */
-import { computeAggregate, type FairValueAggregate } from "@/lib/fair-value/aggregate";
+import { computeComposite, type CompositeResult } from "@/lib/composite";
 import { isNum, round2 } from "@/lib/fair-value/math";
 import { METHOD_REGISTRY } from "@/lib/fair-value/methods";
 import {
@@ -22,8 +20,7 @@ import {
 } from "@/lib/fair-value/types";
 import { computeTwoYearOutlook, epsAtDate, type OutlookUnavailable, type TwoYearOutlook } from "@/lib/fundamentals/outlook";
 import { methodNotApplicable, sectorClass } from "@/lib/fundamentals/sector";
-import { consensusQuote, type ConsensusQuote } from "@/lib/fundamentals/two-year-avg";
-import { DEFAULT_VOL, normalizeVol, simulateTerminalPrices, type MonteCarloResult } from "@/lib/monte-carlo/simulate";
+import { DEFAULT_VOL, normalizeVol } from "@/lib/monte-carlo/simulate";
 
 import { simulateRisk, type RiskResult } from "./risk";
 import type { Snapshot } from "./snapshot";
@@ -32,7 +29,7 @@ import type { Snapshot } from "./snapshot";
 
 export interface FairValueResult {
   rows: FairValueRow[];
-  aggregate: FairValueAggregate;
+  composite: CompositeResult;
   inputs: ComputeInputs;
 }
 
@@ -104,13 +101,7 @@ export function fairValue(s: Snapshot): FairValueResult | null {
   const inputs = toComputeInputs(s);
   if (!inputs) return null;
   const rows = buildFairValueRows(inputs);
-  const at = new Date(s.pulledAt);
-  const aggregate = computeAggregate(
-    rows.map((r) => ({ method: r.method, fair_low: r.fair_low, fair_mid: r.fair_mid, fair_high: r.fair_high, confidence: r.confidence, computed_at: at })),
-    inputs.currentPrice,
-    at,
-  );
-  return { rows, aggregate, inputs };
+  return { rows, composite: computeComposite(rows, inputs.currentPrice), inputs };
 }
 
 // ─── Forecast inputs ─────────────────────────────────────────────────
@@ -263,16 +254,31 @@ export function realizedVol(s: Snapshot): number | null {
 }
 
 export interface Forecast {
+  /** Model A: fundamentals-driven earnings × P/E simulation. */
   outlook: TwoYearOutlook | OutlookUnavailable;
-  /** The 2-year target: (bear + 4 × base + bull) ÷ 6, with the plan price and scenario spread. Null without an outlook. */
-  quote: ConsensusQuote | null;
+  /** Median two-year price forecast: the 50th percentile of Model A's simulated prices. Null without an outlook. */
+  median: number | null;
   vol: number;
   volSource: VolSource;
-  /** Range around the target from the stock's own volatility (P50 = target). */
-  range: MonteCarloResult | null;
+  /** Model B: historical-volatility paths anchored to the median. Null without a median or price. */
   risk: RiskResult | null;
   /** True when the inputs differ from what was pulled. */
   edited: boolean;
+}
+
+/** Problems with manually entered assumptions; empty when they can be used. */
+export function validateInputs(inputs: ForecastInputs): string[] {
+  const out: string[] = [];
+  const bad = (v: number | null) => v != null && !(Number.isFinite(v) && v > 0);
+  if (inputs.eps1 == null || inputs.eps2 == null) out.push("Expected EPS in one and two years are both needed for an earnings-based forecast.");
+  else if (bad(inputs.eps1) || bad(inputs.eps2)) out.push("Expected EPS must be a positive number: an earnings-based forecast is not meaningful with zero or negative earnings.");
+  for (const [label, r] of [["Historical P/E", inputs.ownPe], ["Peer P/E", inputs.peerPe]] as const) {
+    if (!r) continue;
+    if ([r.p25, r.p50, r.p75].some((v) => !(Number.isFinite(v) && v > 0))) out.push(`${label}: every value must be a positive number.`);
+    else if (!(r.p25 <= r.p50 && r.p50 <= r.p75)) out.push(`${label}: low ≤ typical ≤ high.`);
+  }
+  if (bad(inputs.anchorPrice)) out.push("Three-month average price must be a positive number.");
+  return out;
 }
 
 export function runForecast(s: Snapshot, fair: FairValueResult | null, inputs: ForecastInputs): Forecast {
@@ -281,14 +287,15 @@ export function runForecast(s: Snapshot, fair: FairValueResult | null, inputs: F
   const rv = realizedVol(s);
   const vol = rv ?? DEFAULT_VOL;
   const volSource: VolSource = rv != null ? "realized" : "default";
+  const none = (reason: string): Forecast => ({ outlook: { ok: false, reason }, median: null, vol, volSource, risk: null, edited });
 
-  if (s.unsupported) {
-    return { outlook: { ok: false, reason: s.unsupported }, quote: null, vol, volSource, range: null, risk: null, edited };
-  }
+  if (s.unsupported) return none(s.unsupported);
+  const problems = validateInputs(inputs);
+  if (problems.length) return none(problems.join(" "));
 
   const epsEdited = inputs.eps1 !== pulled.eps1 || inputs.eps2 !== pulled.eps2;
-  // Unedited EPS: hand the model the fiscal-year estimates exactly as OptionJournal does. Edited (or no fiscal-year
-  // path): two points at exactly +1 and +2 years, which the model reads back as eps1 and eps2.
+  // Unedited EPS: hand the model the fiscal-year estimates. Edited (or no fiscal-year path): two points at
+  // exactly +1 and +2 years, which the model reads back as eps1 and eps2.
   const facts = inputFacts(s, inputs);
   const twoPoint =
     inputs.eps1 != null && inputs.eps2 != null && inputs.eps1 > 0 && inputs.eps2 > 0
@@ -325,15 +332,67 @@ export function runForecast(s: Snapshot, fair: FairValueResult | null, inputs: F
     asOf: s.asOf,
     anchorPrice: inputs.anchorPrice,
   });
-  if (!outlook.ok) return { outlook, quote: null, vol, volSource, range: null, risk: null, edited };
+  if (!outlook.ok) return { outlook, median: null, vol, volSource, risk: null, edited };
 
-  const p = (k: "bear" | "base" | "bull") => outlook.scenarios.find((x) => x.key === k)?.price ?? null;
-  const quote = consensusQuote({ bear: p("bear"), base: p("base"), bull: p("bull") }, { sigmaAnnual: rv });
-  let range: MonteCarloResult | null = null;
-  let risk: RiskResult | null = null;
-  if (quote && price != null && price > 0) {
-    range = simulateTerminalPrices({ spot: price, target: quote.target, vol });
-    risk = simulateRisk({ spot: price, target: quote.target, vol });
-  }
-  return { outlook, quote, vol, volSource, range, risk, edited };
+  const median = outlook.simulation?.p50 ?? outlook.scenarios.find((x) => x.key === "base")?.price ?? null;
+  const risk = median != null && median > 0 && price != null && price > 0 ? simulateRisk({ spot: price, target: median, vol }) : null;
+  return { outlook, median, vol, volSource, risk, edited };
+}
+
+/** (future / current)^(1/years) − 1, %. */
+export function annualizedPct(future: number | null, current: number | null, years = 2): number | null {
+  return future != null && current != null && future > 0 && current > 0 ? ((future / current) ** (1 / years) - 1) * 100 : null;
+}
+
+// ─── Fundamentals: key metrics ───────────────────────────────────────
+
+export interface KeyMetric {
+  value: number | null;
+  /** Year-over-year change of the trailing-twelve-month figure, %. */
+  yoyPct: number | null;
+}
+
+export interface KeyMetrics {
+  marketCap: number | null;
+  /** Market cap ÷ trailing-twelve-month net income (null when earnings ≤ 0). */
+  trailingPe: number | null;
+  revenue: KeyMetric;
+  eps: KeyMetric;
+  freeCashFlow: KeyMetric;
+  /** Total debt − cash, latest quarter. Negative = net cash. */
+  netDebt: number | null;
+}
+
+/** Sum of four consecutive quarters starting at `from` (newest first); null if any is missing. */
+export function ttmAt(q: Snapshot["quarters"], pick: (x: Snapshot["quarters"][number]) => number | null | undefined, from = 0): number | null {
+  const four = q.slice(from, from + 4);
+  if (four.length < 4) return null;
+  const vals = four.map(pick);
+  return vals.every((v) => v != null && Number.isFinite(v)) ? (vals as number[]).reduce((a, v) => a + v, 0) : null;
+}
+
+function yoy(now: number | null, prev: number | null): number | null {
+  // Growth is meaningless when the earlier figure is zero or negative.
+  return now != null && prev != null && prev > 0 ? (now / prev - 1) * 100 : null;
+}
+
+export function keyMetrics(s: Snapshot): KeyMetrics {
+  const q = s.quarters;
+  const metric = (pick: (x: Snapshot["quarters"][number]) => number | null | undefined): KeyMetric => {
+    const now = ttmAt(q, pick, 0);
+    return { value: now, yoyPct: yoy(now, ttmAt(q, pick, 4)) };
+  };
+  const ni = ttmAt(q, (x) => x.net_income);
+  const cap = s.live.market_cap;
+  const latest = q[0];
+  const debt = latest?.total_debt;
+  const cash = latest?.cash;
+  return {
+    marketCap: cap,
+    trailingPe: cap != null && ni != null && ni > 0 ? cap / ni : null,
+    revenue: metric((x) => x.revenue),
+    eps: metric((x) => x.eps_diluted),
+    freeCashFlow: metric((x) => x.free_cash_flow),
+    netDebt: debt != null && cash != null ? debt - cash : null,
+  };
 }

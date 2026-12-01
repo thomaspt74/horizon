@@ -36,7 +36,7 @@ function fakeProvider(opts: { currency?: string; failPeers?: boolean; split?: bo
     "/income-statement": () => income,
     "/cash-flow-statement": () => cash,
     "/balance-sheet-statement": () => balance,
-    "/profile": () => [{ symbol: "TEST", companyName: "Test Corp", marketCap: 18_000, sector: "Technology", industry: "Software", beta: 1.1 }],
+    "/profile": () => [{ symbol: "TEST", companyName: "Test Corp", marketCap: 18_000, sector: "Technology", industry: "Software", beta: 1.1, exchange: "NASDAQ" }],
     "/analyst-estimates": () => [
       { date: "2026-12-31", epsAvg: 8.4, revenueAvg: 4100, numAnalystsEps: 20 },
       { date: "2027-12-31", epsAvg: 9.6, revenueAvg: 4600, numAnalystsEps: 18 },
@@ -109,10 +109,12 @@ describe("pullSnapshot", () => {
     expect(fake.calls.filter((c) => c === "/ratios-ttm")).toHaveLength(4);
 
     const fv = fairValue(s)!;
-    expect(fv.aggregate.mid).toBeGreaterThan(0);
+    expect(s.exchange).toBe("NASDAQ");
+    expect(fv.composite.estimate.mid).toBeGreaterThan(0);
     const f = runForecast(s, fv, defaultInputs(s, fv));
     expect(f.outlook.ok).toBe(true);
-    expect(f.quote!.target).toBeGreaterThan(0);
+    expect(f.median!).toBeGreaterThan(0);
+    expect(f.risk!.terminal.p50 / f.median!).toBeCloseTo(1, 1);
   });
 
   it("converts a foreign reporter's statements and estimates to US dollars, not its prices", async () => {
@@ -162,7 +164,7 @@ describe("pullSnapshot", () => {
     expect(s.warnings.some((w) => w.startsWith("stock-peers"))).toBe(true);
     const fv = fairValue(s)!;
     expect(fv.rows.find((r) => r.method === "pe_vs_peers")!.fair_mid).toBeNull();
-    expect(fv.aggregate.mid).toBeGreaterThan(0);
+    expect(fv.composite.estimate.mid).toBeGreaterThan(0);
   });
 });
 

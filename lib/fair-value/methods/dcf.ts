@@ -27,13 +27,24 @@
  * Accuracy fixes (2026-10 fundamentals review):
  *  - Free cash flow is FMP free cash flow MINUS stock-based compensation:
  *    stock pay is a real cost to shareholders (dilution) that FMP adds back.
- *  - Cash and short-term investments are ADDED to the equity value (passed
- *    as a negative `netDebt`). Debt is still not subtracted (it is paid for
- *    through the interest already inside levered FCF), but the cash pile is
- *    not inside the cash flows and was missing.
  *  - The early growth rate is held 3 years (was 5) and then fades over 7
  *    years to the terminal rate; growth inputs are clamped to −15 %…+30 %
  *    (was +40 %). A cyclical at peak no longer gets ~110× its peak FCF.
+ *
+ * Horizon revision (2026-12, owner decision C):
+ *  - What is discounted is a SIMPLIFIED EQUITY-ORIENTED FREE CASH FLOW PROXY:
+ *    operating cash flow − capital expenditure − stock-based compensation,
+ *    trailing twelve months. It is after interest paid and includes interest
+ *    received (both sit in operating cash flow under US GAAP). It is NOT
+ *    textbook FCFE: net borrowing (new debt − repayments) is not added.
+ *  - Discount rate is the CAPM cost of equity (labelled "Cost of equity", never
+ *    WACC): rf + beta × 5 % equity risk premium, beta floored at 0.6, rate
+ *    floored at 8 %. The 5 % premium and 8 % floor are modelling assumptions.
+ *  - Cash is NO LONGER added to the equity value. The interest earned on that
+ *    cash is already inside operating cash flow, so adding the balance too
+ *    counted part of its value twice. Debt is not subtracted (interest paid is
+ *    already inside the cash flow). Balance-sheet cash and debt are recorded
+ *    for display only. Forward and reverse DCF use the same treatment.
  */
 
 import { contiguous } from "@/lib/fundamentals/quarters";
@@ -310,10 +321,10 @@ export function dcfForward(inputs: ComputeInputs): MethodResult {
   const waccBear = wacc(inputs, 0.015); // +1.5%
   const waccBull = wacc(inputs, -0.01); // −1.0%
 
-  // Cash is added to equity value: passed as a negative net debt.
-  const vLow = dcfValuation({ fcf0, growthEarly: clampGrowth(bear), waccRate: waccBear, netDebt: -cash, shares });
-  const vMid = dcfValuation({ fcf0, growthEarly: clampGrowth(base), waccRate: waccBase, netDebt: -cash, shares });
-  const vHigh = dcfValuation({ fcf0, growthEarly: clampGrowth(bull), waccRate: waccBull, netDebt: -cash, shares });
+  // Neither cash nor debt adjusts the equity value (see header): netDebt 0.
+  const vLow = dcfValuation({ fcf0, growthEarly: clampGrowth(bear), waccRate: waccBear, netDebt: 0, shares });
+  const vMid = dcfValuation({ fcf0, growthEarly: clampGrowth(base), waccRate: waccBase, netDebt: 0, shares });
+  const vHigh = dcfValuation({ fcf0, growthEarly: clampGrowth(bull), waccRate: waccBull, netDebt: 0, shares });
   const low = vLow?.perShare ?? null;
   const mid = vMid?.perShare ?? null;
   const high = vHigh?.perShare ?? null;
@@ -326,14 +337,19 @@ export function dcfForward(inputs: ComputeInputs): MethodResult {
     ttm_sbc: round2(f.sbc),
     sbc_quarters: f.sbcQuarters,
     shares: Math.round(shares),
-    // Debt is not subtracted (levered FCF at cost of equity already pays for it); cash IS added.
-    // Stored as a negative net debt so the drill-in's "equity = EV − net debt" step adds it.
-    net_debt: round2(-cash),
-    net_debt_subtracted: true,
-    cash_added: round2(cash),
-    early_years: EARLY_YEARS,
+    // Neither cash nor debt is applied to the equity value (see header). Shown for reference only.
+    net_debt: 0,
+    cash_added: 0,
+    balance_sheet_cash: round2(cash),
     balance_sheet_net_debt: round2(nd),
-    wacc_base: round2(waccBase),
+    early_years: EARLY_YEARS,
+    projection_years: PROJECTION_YEARS,
+    cost_of_equity_base: round2(waccBase),
+    cost_of_equity_low_case: round2(waccBear),
+    cost_of_equity_high_case: round2(waccBull),
+    risk_free_rate: round2(inputs.riskFreeRate),
+    equity_risk_premium: EQUITY_RISK_PREMIUM,
+    min_discount_rate: MIN_DISCOUNT_RATE,
     beta: inputs.live?.beta ?? DEFAULT_BETA,
     beta_used: effectiveBeta(inputs.live?.beta),
     terminal_capped: capped,
@@ -351,7 +367,7 @@ export function dcfForward(inputs: ComputeInputs): MethodResult {
       high: null,
       confidence: "low",
       inputs: auditInputs,
-      notes: "DCF produced no finite value (check WACC vs terminal growth).",
+      notes: "DCF produced no finite value: the cost of equity must exceed terminal growth by at least 3 points.",
     };
   }
 
@@ -437,7 +453,7 @@ export function dcfReverse(inputs: ComputeInputs): MethodResult {
     targetPrice: price,
     fcf0,
     waccRate,
-    netDebt: -cash,
+    netDebt: 0,
     shares,
   });
 
@@ -449,12 +465,16 @@ export function dcfReverse(inputs: ComputeInputs): MethodResult {
   const auditInputs = {
     ttm_fcf: round2(fcf0),
     shares: Math.round(shares),
-    net_debt: round2(-cash),
-    net_debt_subtracted: true,
-    cash_added: round2(cash),
-    early_years: EARLY_YEARS,
+    net_debt: 0,
+    cash_added: 0,
+    balance_sheet_cash: round2(cash),
     balance_sheet_net_debt: round2(nd),
-    wacc: round2(waccRate),
+    early_years: EARLY_YEARS,
+    projection_years: PROJECTION_YEARS,
+    terminal_growth: TERMINAL_GROWTH,
+    cost_of_equity: round2(waccRate),
+    solve_range_low: -0.2,
+    solve_range_high: 0.5,
     implied_growth_rate: isNum(impliedGrowth) ? round2(impliedGrowth) : null,
     plausibility_p25: p25 != null ? round2(p25) : null,
     plausibility_p50: p50 != null ? round2(p50) : null,
@@ -472,9 +492,9 @@ export function dcfReverse(inputs: ComputeInputs): MethodResult {
     };
   }
 
-  const vLow = dcfValuation({ fcf0, growthEarly: clampGrowth(p25), waccRate, netDebt: -cash, shares });
-  const vMid = dcfValuation({ fcf0, growthEarly: clampGrowth(p50), waccRate, netDebt: -cash, shares });
-  const vHigh = dcfValuation({ fcf0, growthEarly: clampGrowth(p75), waccRate, netDebt: -cash, shares });
+  const vLow = dcfValuation({ fcf0, growthEarly: clampGrowth(p25), waccRate, netDebt: 0, shares });
+  const vMid = dcfValuation({ fcf0, growthEarly: clampGrowth(p50), waccRate, netDebt: 0, shares });
+  const vHigh = dcfValuation({ fcf0, growthEarly: clampGrowth(p75), waccRate, netDebt: 0, shares });
   const low = vLow?.perShare ?? null;
   const mid = vMid?.perShare ?? null;
   const high = vHigh?.perShare ?? null;

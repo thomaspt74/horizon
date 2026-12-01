@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultInputs, fairValue, inputFacts, realizedVol, runForecast, threeMonthAverage, toComputeInputs, MIN_PEERS } from "./analyze";
+import { annualizedPct, defaultInputs, fairValue, inputFacts, keyMetrics, realizedVol, runForecast, threeMonthAverage, toComputeInputs, validateInputs, MIN_PEERS } from "./analyze";
 import { sampleSnapshot } from "./sample";
 
 const NOW = new Date("2026-11-30T15:00:00Z");
 const snap = () => sampleSnapshot(NOW);
 
 describe("fairValue", () => {
-  it("runs all ten methods and blends the usable ones", () => {
+  it("runs all ten methods and builds the composite from three categories", () => {
     const fv = fairValue(snap())!;
     expect(fv.rows).toHaveLength(10);
-    expect(fv.aggregate.mid).toBeGreaterThan(0);
-    expect(fv.aggregate.low!).toBeLessThanOrEqual(fv.aggregate.mid!);
-    expect(fv.aggregate.high!).toBeGreaterThanOrEqual(fv.aggregate.mid!);
-    // P/B is for financials and utilities only; the reverse DCF is shown but not blended.
+    expect(fv.composite.available).toBe(true);
+    expect(fv.composite.categories.map((c) => c.key)).toEqual(["intrinsic", "peer", "historical"]);
+    const e = fv.composite.estimate;
+    expect(e.low!).toBeLessThanOrEqual(e.mid!);
+    expect(e.high!).toBeGreaterThanOrEqual(e.mid!);
+    // P/B is for financials and utilities only.
     expect(fv.rows.find((r) => r.method === "pb_vs_peers")!.fair_mid).toBeNull();
-    expect(fv.aggregate.contributing).toBe(fv.rows.filter((r) => r.fair_mid != null && r.method !== "dcf_reverse").length);
   });
 
   it("gives the peer methods no peers when fewer than the minimum came back", () => {
@@ -31,7 +32,7 @@ describe("fairValue", () => {
     expect(fairValue(s)).toBeNull();
     const f = runForecast(s, null, defaultInputs(s, null));
     expect(f.outlook.ok).toBe(false);
-    expect(f.quote).toBeNull();
+    expect(f.median).toBeNull();
   });
 });
 
@@ -60,7 +61,7 @@ describe("defaultInputs", () => {
 });
 
 describe("runForecast", () => {
-  it("gives bear < base < bull, a target of (bear + 4 × base + bull) ÷ 6, and a range centred on it", () => {
+  it("gives bear < base < bull, the median as the forecast, and the risk model anchored to it", () => {
     const s = snap();
     const fv = fairValue(s);
     const f = runForecast(s, fv, defaultInputs(s, fv));
@@ -68,9 +69,10 @@ describe("runForecast", () => {
     const [bear, base, bull] = f.outlook.scenarios.map((x) => x.price);
     expect(bear!).toBeLessThan(base!);
     expect(base!).toBeLessThan(bull!);
-    expect(f.quote!.target).toBeCloseTo((bear! + 4 * base! + bull!) / 6, 1);
-    expect(f.range!.p50 / f.quote!.target).toBeCloseTo(1, 1);
-    expect(f.range!.p10).toBeLessThan(f.quote!.target);
+    expect(f.median).toBe(f.outlook.simulation!.p50);
+    expect(base).toBe(f.median);
+    // Model B's median terminal price lands on Model A's median (sampling error only).
+    expect(f.risk!.terminal.p50 / f.median!).toBeCloseTo(1, 1);
     expect(f.volSource).toBe("realized");
     expect(f.vol).toBeCloseTo(realizedVol(s)!, 10);
     expect(f.edited).toBe(false);
@@ -82,18 +84,18 @@ describe("runForecast", () => {
     const fv = fairValue(s);
     const a = runForecast(s, fv, defaultInputs(s, fv));
     const b = runForecast(s, fv, defaultInputs(s, fv));
-    expect(a.quote).toEqual(b.quote);
+    expect(a.median).toEqual(b.median);
     expect(a.risk).toEqual(b.risk);
   });
 
-  it("moves the target up when the two-year EPS is raised, and marks the result as edited", () => {
+  it("moves the median up when the two-year EPS is raised, and marks the result as edited", () => {
     const s = snap();
     const fv = fairValue(s);
     const inp = defaultInputs(s, fv);
     const before = runForecast(s, fv, inp);
     const after = runForecast(s, fv, { ...inp, eps2: inp.eps2! * 1.2 });
     expect(after.edited).toBe(true);
-    expect(after.quote!.target).toBeGreaterThan(before.quote!.target);
+    expect(after.median!).toBeGreaterThan(before.median!);
   });
 
   it("gives the same answer from the two typed EPS values as from the fiscal-year estimates they were read from", () => {
@@ -103,7 +105,7 @@ describe("runForecast", () => {
     const fromEstimates = runForecast(s, fv, inp);
     // Same numbers, but forced down the typed (two-point) route by dropping the fiscal-year path.
     const typed = runForecast({ ...s, epsByFy: null, analyst: { ...s.analyst!, forward_eps: inp.eps1 } }, fv, inp);
-    expect(typed.quote!.target / fromEstimates.quote!.target).toBeCloseTo(1, 2);
+    expect(typed.median! / fromEstimates.median!).toBeCloseTo(1, 2);
   });
 
   it("uses peers, then today's P/E, when a P/E range is cleared", () => {
@@ -134,5 +136,47 @@ describe("runForecast", () => {
     const f = runForecast(s, fv, defaultInputs(s, fv));
     expect(f.volSource).toBe("default");
     expect(f.vol).toBe(0.4);
+  });
+});
+
+describe("validateInputs", () => {
+  it("refuses zero or negative EPS and out-of-order P/E ranges instead of fabricating a forecast", () => {
+    const s = snap();
+    const inp = defaultInputs(s, fairValue(s));
+    expect(validateInputs(inp)).toEqual([]);
+    expect(validateInputs({ ...inp, eps2: -1 }).length).toBe(1);
+    expect(validateInputs({ ...inp, ownPe: { p25: 30, p50: 20, p75: 40 } })[0]).toMatch(/low ≤ typical ≤ high/);
+    const f = runForecast(s, fairValue(s), { ...inp, eps1: 0 });
+    expect(f.outlook.ok).toBe(false);
+    expect(f.median).toBeNull();
+    expect(f.risk).toBeNull();
+  });
+});
+
+describe("annualizedPct", () => {
+  it("is (future / current)^(1/2) − 1", () => {
+    expect(annualizedPct(121, 100)).toBeCloseTo(10, 10);
+    expect(annualizedPct(81, 100)).toBeCloseTo(-10, 10);
+    expect(annualizedPct(null, 100)).toBeNull();
+  });
+});
+
+describe("keyMetrics", () => {
+  it("sums the last four quarters and compares with the four before", () => {
+    const s = snap();
+    const k = keyMetrics(s);
+    const q = s.quarters;
+    const rev = q.slice(0, 4).reduce((a, x) => a + x.revenue!, 0);
+    const prev = q.slice(4, 8).reduce((a, x) => a + x.revenue!, 0);
+    expect(k.revenue.value).toBeCloseTo(rev, 0);
+    expect(k.revenue.yoyPct).toBeCloseTo((rev / prev - 1) * 100, 6);
+    expect(k.netDebt).toBeCloseTo(q[0]!.total_debt! - q[0]!.cash!, 0);
+    expect(k.trailingPe).toBeCloseTo(s.live.market_cap! / q.slice(0, 4).reduce((a, x) => a + x.net_income!, 0), 6);
+  });
+
+  it("shows no growth rate when the earlier figure is zero or negative", () => {
+    const s = snap();
+    for (const x of s.quarters.slice(4, 8)) x.free_cash_flow = -1;
+    expect(keyMetrics(s).freeCashFlow.yoyPct).toBeNull();
   });
 });

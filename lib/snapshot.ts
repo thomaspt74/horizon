@@ -20,6 +20,8 @@ export interface SnapshotQuarter extends QuarterFundamentals {
 export interface Snapshot {
   symbol: string;
   name: string | null;
+  /** Listing exchange as the provider names it (e.g. NASDAQ). */
+  exchange: string | null;
   /** ISO timestamp of the pull. */
   pulledAt: string;
   /** Today (YYYY-MM-DD) as of the pull: the date the 2-year horizon is measured from. */
@@ -146,6 +148,7 @@ export function buildSnapshot(symbol: string, raw: RawPull, extras: SnapshotExtr
   return {
     symbol: upper,
     name: typeof raw.profile?.companyName === "string" ? raw.profile.companyName : null,
+    exchange: typeof raw.profile?.exchange === "string" && raw.profile.exchange ? raw.profile.exchange : null,
     pulledAt: extras.now.toISOString(),
     asOf: extras.now.toISOString().slice(0, 10),
     live: {

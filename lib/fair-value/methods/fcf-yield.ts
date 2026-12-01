@@ -5,9 +5,13 @@
  *
  * 2026-10 accuracy review:
  *  - Free cash flow is after stock-based compensation (dcf.ts fcfAfterSbc).
- *  - Cash and short-term investments are added to the capitalised value.
- *  - This is a ZERO-growth perpetuity, so it understates every grower; the
- *    aggregate caps its weight at 1 (aggregate.ts FCF_YIELD_MAX_WEIGHT).
+ *  - This is a ZERO-growth perpetuity, so it understates every grower.
+ *
+ * Horizon revision (2026-12, owner decision C): cash is NO LONGER added to the
+ * capitalised value. The free cash flow already includes the interest earned on
+ * that cash, so adding the balance too counted part of its value twice (same
+ * treatment as the DCF). Horizon keeps this method out of the composite
+ * (supplementary: zero-growth assumption).
  */
 
 import { isNum, round2 } from "../math";
@@ -40,7 +44,8 @@ export function fcfYield(inputs: ComputeInputs): MethodResult {
     ttm_fcf: isNum(ttmFcf) ? round2(ttmFcf) : null,
     ttm_fcf_reported: isNum(f.reported) ? round2(f.reported) : null,
     ttm_sbc: round2(f.sbc),
-    cash_added: round2(cash),
+    cash_added: 0,
+    balance_sheet_cash: round2(cash),
     fcf_yield_pct: isNum(fcfYieldPct) ? round2(fcfYieldPct) : null,
     treasury_yield_pct: round2(rf * 100),
   };
@@ -57,9 +62,9 @@ export function fcfYield(inputs: ComputeInputs): MethodResult {
   }
 
   // Required yields: demanding (rf+7%), standard (rf+5%), low-premium (rf+3%).
-  const capLow = ttmFcf / (rf + 0.07) + cash; // biggest premium → lowest fair cap
-  const capMid = ttmFcf / (rf + 0.05) + cash;
-  const capHigh = ttmFcf / (rf + 0.03) + cash;
+  const capLow = ttmFcf / (rf + 0.07); // biggest premium → lowest fair cap
+  const capMid = ttmFcf / (rf + 0.05);
+  const capHigh = ttmFcf / (rf + 0.03);
 
   let confidence: Confidence = "low";
   if (positive8 === 8) confidence = "high";

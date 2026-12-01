@@ -1,11 +1,15 @@
 /**
- * Risk view: month-by-month price paths over the forecast horizon. PURE.
+ * Historical-volatility risk model (Model B): month-by-month price paths over the forecast horizon. PURE.
  *
- * Each path is a lognormal walk from today's price whose median ends on the
- * 2-year target (same centring as the range simulation), with the stock's
- * own annual volatility:
+ * Geometric Brownian motion simulated in log prices, with the stock's own annual volatility σ (last year of
+ * daily closes) and a drift chosen so the MEDIAN terminal price equals the anchor, which in Horizon is the
+ * median of the fundamentals-driven forecast (Model A):
  *
- *   S_t = spot × exp(μ·t + σ·W_t),  μ = ln(target / spot) / years
+ *   ln S_t = ln S_0 + μ·t + σ·W_t,   μ = ln(anchor / S_0) / years
+ *
+ * Calibration: ln S_T is normal with mean ln S_0 + μ·T, so its median is S_0·e^{μT} = anchor exactly. Because
+ * μ is the drift of the LOG price, no −σ²/2 volatility adjustment is needed (that term appears only when an
+ * arithmetic drift is converted to a log drift). The mean terminal price is anchor·e^{σ²T/2}, above the median.
  *
  * From the paths: the fan (percentile price each month), the chance of
  * ending below today / down 30 % / down 50 %, the chance of being down 30 %
@@ -58,6 +62,24 @@ export interface RiskResult {
   medianMaxDrawdown: number;
   /** One path in ten has a largest drop at least this deep (0–1). */
   severeMaxDrawdown: number;
+  /** Terminal (two-year) prices of the same paths: 10th / 50th / 90th percentile. */
+  terminal: { p10: number; p50: number; p90: number };
+  /** Histogram of the terminal prices (between the 1st and 99th percentile, 40 bins). */
+  terminalBins: { lo: number; hi: number; count: number }[];
+}
+
+/** Histogram of values between their 1st and 99th percentile. Values outside fall in the end bins. */
+export function histogram(values: number[], bins = 40): { lo: number; hi: number; count: number }[] {
+  const lo = percentile(values, 0.01);
+  const hi = percentile(values, 0.99);
+  if (lo == null || hi == null || !(hi > lo)) return [];
+  const w = (hi - lo) / bins;
+  const out = Array.from({ length: bins }, (_, i) => ({ lo: lo + i * w, hi: lo + (i + 1) * w, count: 0 }));
+  for (const v of values) {
+    const k = Math.min(bins - 1, Math.max(0, Math.floor((v - lo) / w)));
+    out[k]!.count++;
+  }
+  return out;
 }
 
 const money = (n: number) => Math.round(n * 100) / 100;
@@ -108,6 +130,7 @@ export function simulateRisk(input: RiskInput): RiskResult {
     p90: money(percentile(prices, 0.9) ?? spot),
   }));
 
+  const ends = byStep[steps]!;
   return {
     paths: n,
     years,
@@ -120,5 +143,11 @@ export function simulateRisk(input: RiskInput): RiskResult {
     probAtOrAboveTarget: atTarget / n,
     medianMaxDrawdown: percentile(drawdowns, 0.5) ?? 0,
     severeMaxDrawdown: percentile(drawdowns, 0.9) ?? 0,
+    terminal: {
+      p10: money(percentile(ends, 0.1) ?? spot),
+      p50: money(percentile(ends, 0.5) ?? spot),
+      p90: money(percentile(ends, 0.9) ?? spot),
+    },
+    terminalBins: histogram(ends),
   };
 }
