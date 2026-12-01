@@ -60,6 +60,9 @@ import type {
   MethodResult,
 } from "../types";
 
+/** Rates (decimals) keep 4 places so 12.5 % is not shown as 12 %. */
+const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+
 const TERMINAL_GROWTH = 0.025; // 2.5% perpetual
 const EQUITY_RISK_PREMIUM = 0.05; // 5% ERP → ke = rf + beta × ERP
 const DEFAULT_BETA = 1.0; // market beta when profile beta missing
@@ -344,19 +347,19 @@ export function dcfForward(inputs: ComputeInputs): MethodResult {
     balance_sheet_net_debt: round2(nd),
     early_years: EARLY_YEARS,
     projection_years: PROJECTION_YEARS,
-    cost_of_equity_base: round2(waccBase),
-    cost_of_equity_low_case: round2(waccBear),
-    cost_of_equity_high_case: round2(waccBull),
-    risk_free_rate: round2(inputs.riskFreeRate),
+    cost_of_equity_base: round4(waccBase),
+    cost_of_equity_low_case: round4(waccBear),
+    cost_of_equity_high_case: round4(waccBull),
+    risk_free_rate: round4(inputs.riskFreeRate),
     equity_risk_premium: EQUITY_RISK_PREMIUM,
     min_discount_rate: MIN_DISCOUNT_RATE,
     beta: inputs.live?.beta ?? DEFAULT_BETA,
     beta_used: effectiveBeta(inputs.live?.beta),
     terminal_capped: capped,
-    implied_terminal_multiple: vMid ? round2(vMid.impliedTerminalMultiple) : null,
-    growth_bear: round2(clampGrowth(bear)),
-    growth_base: round2(clampGrowth(base)),
-    growth_bull: round2(clampGrowth(bull)),
+    implied_terminal_multiple: vMid ? round4(vMid.impliedTerminalMultiple) : null,
+    growth_bear: round4(clampGrowth(bear)),
+    growth_base: round4(clampGrowth(base)),
+    growth_bull: round4(clampGrowth(bull)),
     terminal_growth: TERMINAL_GROWTH,
   };
 
@@ -472,13 +475,13 @@ export function dcfReverse(inputs: ComputeInputs): MethodResult {
     early_years: EARLY_YEARS,
     projection_years: PROJECTION_YEARS,
     terminal_growth: TERMINAL_GROWTH,
-    cost_of_equity: round2(waccRate),
+    cost_of_equity: round4(waccRate),
     solve_range_low: -0.2,
     solve_range_high: 0.5,
-    implied_growth_rate: isNum(impliedGrowth) ? round2(impliedGrowth) : null,
-    plausibility_p25: p25 != null ? round2(p25) : null,
-    plausibility_p50: p50 != null ? round2(p50) : null,
-    plausibility_p75: p75 != null ? round2(p75) : null,
+    implied_growth_rate: isNum(impliedGrowth) ? round4(impliedGrowth) : null,
+    plausibility_p25: p25 != null ? round4(p25) : null,
+    plausibility_p50: p50 != null ? round4(p50) : null,
+    plausibility_p75: p75 != null ? round4(p75) : null,
   };
 
   if (p25 == null || p50 == null || p75 == null) {
