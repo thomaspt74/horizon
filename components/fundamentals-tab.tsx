@@ -21,7 +21,8 @@ export function FundamentalsTab({ snapshot }: { snapshot: Snapshot }) {
         return { label: qLabel(x.period_end), value: v, yoy: v != null && prior != null && prior > 0 ? (v / prior - 1) * 100 : null };
       })
       .reverse();
-  const converted = snapshot.fx !== 1 ? `Converted to US dollars from ${snapshot.live.reported_currency} at today's exchange rate.` : null;
+  // Only the financial statements are converted; the share price is the US listing's own dollar price.
+  const converted = snapshot.fx !== 1 ? `converted from ${snapshot.live.reported_currency} at today's exchange rate` : null;
 
   return (
     <div className="space-y-12">
@@ -35,14 +36,22 @@ export function FundamentalsTab({ snapshot }: { snapshot: Snapshot }) {
       </section>
 
       <section>
-        <SectionTitle aside={converted ?? undefined}>Share price</SectionTitle>
+        <SectionTitle>Share price</SectionTitle>
         <div className="surface p-5">
           <PriceChart history={snapshot.priceHistory} />
         </div>
       </section>
 
       <section>
-        <SectionTitle aside="Last eight quarters · percentage = change vs the same quarter a year earlier">Financial performance</SectionTitle>
+        <SectionTitle
+          aside={
+            converted
+              ? `Last eight quarters, ${converted} · percentage = change vs the same quarter a year earlier`
+              : "Last eight quarters · percentage = change vs the same quarter a year earlier"
+          }
+        >
+          Financial performance
+        </SectionTitle>
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="surface p-5">
             <div className="mb-2 text-[15px] font-medium">Quarterly revenue</div>

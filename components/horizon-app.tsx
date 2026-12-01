@@ -233,8 +233,8 @@ function CompanyHeader({ snapshot }: { snapshot: Snapshot }) {
     : `Financial Modeling Prep data, may be delayed · retrieved ${new Date(snapshot.pulledAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}`;
   return (
     <section className="border-b border-line bg-white">
-      <div className="mx-auto flex max-w-[1280px] flex-wrap items-end justify-between gap-4 px-8 pb-5 pt-6">
-        <div>
+      <div className="mx-auto flex max-w-[1280px] flex-wrap items-end justify-between gap-4 px-8 pb-5 pt-6 md:flex-nowrap">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-[28px] font-semibold tracking-[-0.01em]">{snapshot.name ?? snapshot.symbol}</h1>
             {snapshot.sample ? (
@@ -245,7 +245,7 @@ function CompanyHeader({ snapshot }: { snapshot: Snapshot }) {
           </div>
           <div className="label mt-1">{parts.join(" · ")}</div>
         </div>
-        <div className="text-right">
+        <div className="shrink-0 text-right">
           <div className="tnum text-[30px] font-semibold leading-none">{usd(snapshot.currentPrice)}</div>
           <div className="label mt-1.5">{when}</div>
         </div>

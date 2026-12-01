@@ -433,7 +433,16 @@ export function FootballField({ rows, price }: { rows: FieldRow[]; price: number
       {price != null ? (
         <g>
           <line x1={X(price)} x2={X(price)} y1={T - 8} y2={H - B} stroke={INK} strokeWidth={1.2} strokeDasharray="4 3" />
-          <text x={X(price)} y={T - 14} textAnchor="middle" {...AX} fill={INK} fontWeight={500}>
+          {/* Keep the label inside the plot area: near an edge, align it to the line instead of centring it,
+              so it never runs into the "Low – high · central estimate" column on the right. */}
+          <text
+            x={X(price)}
+            y={T - 14}
+            textAnchor={X(price) > W - R - 90 ? "end" : X(price) < L + 90 ? "start" : "middle"}
+            {...AX}
+            fill={INK}
+            fontWeight={500}
+          >
             Current price {usd(price, 2)}
           </text>
         </g>
